@@ -1,8 +1,6 @@
 package com.clarencecesante.live_stock_tracker.controller;
 
-import com.clarencecesante.live_stock_tracker.dto.FinnhubResponse;
-import com.clarencecesante.live_stock_tracker.dto.HoldingAddRequest;
-import com.clarencecesante.live_stock_tracker.dto.PortfolioCreateRequest;
+import com.clarencecesante.live_stock_tracker.dto.*;
 import com.clarencecesante.live_stock_tracker.model.Holding;
 import com.clarencecesante.live_stock_tracker.model.Portfolio;
 import com.clarencecesante.live_stock_tracker.service.StockTrackerService;
@@ -27,7 +25,7 @@ public class StockTrackerController {
     }
 
     @GetMapping("/portfolios/{uuid}")
-    Portfolio getById(@PathVariable String uuid){
+    PortfolioResponse getById(@PathVariable String uuid){
        return stockTrackerService.findPortfolioById(UUID.fromString(uuid));
     }
 
@@ -44,12 +42,12 @@ public class StockTrackerController {
     }
 
     @PostMapping("/portfolios/{uuid}/holdings")
-    Holding addHolding(@PathVariable String uuid, @RequestBody HoldingAddRequest req){
+    HoldingResponse addHolding(@PathVariable String uuid, @RequestBody HoldingAddRequest req){
         return stockTrackerService.addHolding(uuid, req);
     }
 
     @GetMapping("/portfolios/{uuid}/holdings")
-    List<Holding> getAllByPortfolio(@PathVariable String uuid){
+    List<HoldingResponse> getAllByPortfolio(@PathVariable String uuid){
         return stockTrackerService.getAllHoldingsByPortfolio(uuid);
     }
 

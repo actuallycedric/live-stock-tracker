@@ -26,7 +26,7 @@ public class FinnhubClient {
                 uriBuilder -> uriBuilder
                         .path("/quote")
                         .queryParam("symbol", ticker)
-                        .queryParam("token", "api_key_here")
+                        .queryParam("token", "API_KEY")
                         .build()
         ).retrieve().body(FinnhubResponse.class);
     }
