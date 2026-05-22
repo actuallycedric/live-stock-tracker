@@ -7,15 +7,19 @@ import com.clarencecesante.live_stock_tracker.dto.HoldingResponse;
 import com.clarencecesante.live_stock_tracker.dto.PortfolioResponse;
 import com.clarencecesante.live_stock_tracker.model.Holding;
 import com.clarencecesante.live_stock_tracker.model.Portfolio;
+import com.clarencecesante.live_stock_tracker.model.PriceSnapshot;
 import com.clarencecesante.live_stock_tracker.repository.HoldingRepository;
 import com.clarencecesante.live_stock_tracker.repository.PortfolioRepository;
+import com.clarencecesante.live_stock_tracker.repository.SnapshotRepository;
+import jakarta.transaction.Transactional;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.Limit;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
-import java.util.List;
-import java.util.Optional;
-import java.util.UUID;
+import java.time.LocalDateTime;
+import java.util.*;
 import java.util.stream.Collectors;
 
 @Service
@@ -25,11 +29,12 @@ public class StockTrackerService {
     HoldingRepository holdingRepository;
     FinnhubClient finnhubClient;
 
+
     @Autowired
-    StockTrackerService(PortfolioRepository portfolioRepository, FinnhubClient finnhubClient, HoldingRepository holdingRepository){
+    StockTrackerService(PortfolioRepository portfolioRepository, HoldingRepository holdingRepository, FinnhubClient finnhubClient){
         this.portfolioRepository = portfolioRepository;
-        this.finnhubClient = finnhubClient;
         this.holdingRepository = holdingRepository;
+        this.finnhubClient = finnhubClient;
     }
 
     public HoldingResponse parseToHoldingResponse(Holding h){
@@ -42,17 +47,30 @@ public class StockTrackerService {
         return holdingResponse;
     }
 
+    public PortfolioResponse parseToPortfolioResponse(Portfolio p){
+        PortfolioResponse response = new PortfolioResponse();
+        response.setCreatedAt(p.getCreatedAt());
+        response.setName(p.getName());
+        response.setUuid(p.getId());
+        List<Holding> list = holdingRepository.findByPortfolioId(p.getId());
+
+        response.setHoldings(list.stream().map(this::parseToHoldingResponse).toList());
+
+        return response;
+    }
+
+    @Transactional
     public void savePortfolio(Portfolio p){
         portfolioRepository.save(p);
     }
 
-    public PortfolioResponse findPortfolioById(UUID u){
+    public PortfolioResponse findPortfolioById(UUID u) {
         Optional<Portfolio> opt = portfolioRepository.findById(u);
 
         Portfolio pfolio;
 
-        if(opt.isEmpty()){
-             return null; // throw error
+        if (opt.isEmpty()) {
+            return null; // throw error
         }
 
         pfolio = opt.get();
@@ -68,9 +86,15 @@ public class StockTrackerService {
 
         p.setHoldings(parsedList);
         return p;
-
     }
 
+
+    public List<PortfolioResponse> findAll(){
+        List<Portfolio> list = portfolioRepository.findAll();
+        return list.stream().map(this::parseToPortfolioResponse).toList();
+    }
+
+    @Transactional
     public HoldingResponse addHolding(String uuid, HoldingAddRequest req){
         HoldingResponse h = new HoldingResponse();
 
@@ -108,6 +132,33 @@ public class StockTrackerService {
         List<Holding> holdingList = holdingRepository.findByPortfolioId(UUID.fromString(uuid));
 
         return holdingList.stream().map(this::parseToHoldingResponse).toList();
-
     }
+
+    @Transactional
+    public void deleteHoldingByTicker(String ticker, String uuid){
+        holdingRepository.deleteByTickerAndPortfolioId(ticker, UUID.fromString(uuid));
+    }
+
+
+    public Set<String> findAllUniqueHoldings(){
+        List<Portfolio> allPortfolios = portfolioRepository.findAll();
+        Set<String> uniqueHoldings = new HashSet<>();
+
+        allPortfolios.forEach(p -> {
+                    List<Holding> holdings = holdingRepository.findByPortfolioId(p.getId());
+
+                    List<String> tickers = holdings.stream().map(Holding::getTicker).toList();
+
+                    uniqueHoldings.addAll(tickers);
+                }
+        );
+
+        return uniqueHoldings;
+    }
+
+
 }
+
+
+
+
