@@ -66,8 +66,13 @@ public class StockTrackerController {
     }
 
     @GetMapping("/tickers")
-    Set<String> uniqueTickers(){
+    List<String> uniqueTickers(){
         return stockTrackerService.findAllUniqueHoldings();
+    }
+
+    @GetMapping("/tickers/{ticker}/price")
+    String getTickerPrice(@PathVariable String ticker){
+        return finnhubClient.getCurrentStockPrice(ticker).getC();
     }
 
 }

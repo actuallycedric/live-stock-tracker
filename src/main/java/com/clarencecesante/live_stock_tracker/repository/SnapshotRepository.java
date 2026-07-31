@@ -13,4 +13,6 @@ public interface SnapshotRepository extends JpaRepository<PriceSnapshot, UUID> {
     @Modifying
     void deleteByTimeBefore(LocalDateTime cutoff);
 
+    PriceSnapshot findFirstByTickerOrderByTimeDesc(String ticker);
+
 }

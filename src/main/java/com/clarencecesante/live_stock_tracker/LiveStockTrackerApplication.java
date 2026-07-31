@@ -7,7 +7,6 @@ import org.springframework.web.socket.config.annotation.EnableWebSocketMessageBr
 
 @SpringBootApplication
 @EnableScheduling
-@EnableWebSocketMessageBroker
 public class LiveStockTrackerApplication {
 
 	public static void main(String[] args) {

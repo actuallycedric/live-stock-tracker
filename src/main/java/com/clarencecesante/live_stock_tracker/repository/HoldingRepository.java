@@ -14,5 +14,6 @@ public interface HoldingRepository extends JpaRepository<Holding, UUID> {
 
     void deleteByTickerAndPortfolioId(String ticker, UUID uuid);
 
-    List<Holding> findDistinctByTicker();
+    @Query("SELECT DISTINCT h.ticker FROM Holding h")
+    List<String> findDistinctByTicker();
 }

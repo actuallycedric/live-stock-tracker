@@ -12,6 +12,8 @@ import com.clarencecesante.live_stock_tracker.repository.HoldingRepository;
 import com.clarencecesante.live_stock_tracker.repository.PortfolioRepository;
 import com.clarencecesante.live_stock_tracker.repository.SnapshotRepository;
 import jakarta.transaction.Transactional;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Limit;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -140,20 +142,9 @@ public class StockTrackerService {
     }
 
 
-    public Set<String> findAllUniqueHoldings(){
-        List<Portfolio> allPortfolios = portfolioRepository.findAll();
-        Set<String> uniqueHoldings = new HashSet<>();
+    public List<String> findAllUniqueHoldings(){
 
-        allPortfolios.forEach(p -> {
-                    List<Holding> holdings = holdingRepository.findByPortfolioId(p.getId());
-
-                    List<String> tickers = holdings.stream().map(Holding::getTicker).toList();
-
-                    uniqueHoldings.addAll(tickers);
-                }
-        );
-
-        return uniqueHoldings;
+        return holdingRepository.findDistinctByTicker();
     }
 
 
