@@ -1,6 +1,8 @@
 package com.clarencecesante.live_stock_tracker.service;
 
 import com.clarencecesante.live_stock_tracker.controller.FinnhubClient;
+import com.clarencecesante.live_stock_tracker.dto.HoldingResponse;
+import com.clarencecesante.live_stock_tracker.dto.StompPayload;
 import com.clarencecesante.live_stock_tracker.model.Holding;
 import com.clarencecesante.live_stock_tracker.model.Portfolio;
 import com.clarencecesante.live_stock_tracker.model.PriceSnapshot;
@@ -31,14 +33,16 @@ public class PricePollerService {
     FinnhubClient finnhubClient;
     SimpMessagingTemplate template;
     Logger logger = LoggerFactory.getLogger(LoggerFactory.class);
+    StockTrackerService stockTrackerService;
 
     @Autowired
-    public PricePollerService(SimpMessagingTemplate template, SnapshotRepository snapshotRepository, FinnhubClient finnhubClient, PortfolioRepository portfolioRepository, HoldingRepository holdingRepository){
+    public PricePollerService(SimpMessagingTemplate template, SnapshotRepository snapshotRepository, FinnhubClient finnhubClient, PortfolioRepository portfolioRepository, HoldingRepository holdingRepository, StockTrackerService stockTrackerService){
         this.finnhubClient = finnhubClient;
         this.snapshotRepository = snapshotRepository;
         this.holdingRepository = holdingRepository;
         this.portfolioRepository = portfolioRepository;
         this.template = template;
+        this.stockTrackerService = stockTrackerService;
     }
 
     public List<String> findAllUniqueHoldings(){
@@ -54,21 +58,27 @@ public class PricePollerService {
         LocalDateTime now = LocalDateTime.now();
         boolean isWeekend = (now.getDayOfWeek() == DayOfWeek.SATURDAY || now.getDayOfWeek() == DayOfWeek.SUNDAY);
         List<String> tickers = findAllUniqueHoldings();
-        Map<String, String> stompData = new HashMap<>();
-
 
         snapshotRepository.deleteByTimeBefore(LocalDateTime.now().minusHours(24));
+
+        Map<String, String> priceData = new HashMap<>();
 
         tickers.forEach(t -> {
             try{
                 String price = finnhubClient.getCurrentStockPrice(t).getC();
+
+                if(price == null){
+                    BigDecimal latestSnapshotPrice = snapshotRepository.findFirstByTickerOrderByTimeDesc(t).getPrice();
+
+                    price = latestSnapshotPrice.toString();
+                }
 
                 PriceSnapshot snapshot = new PriceSnapshot();
                 snapshot.setPrice(new BigDecimal(price));
                 snapshot.setTicker(t);
                 snapshot.setTime(LocalDateTime.now());
 
-                stompData.put(t, price);
+                priceData.put(t, price);
 
                 snapshotRepository.save(snapshot);
             }
@@ -78,6 +88,25 @@ public class PricePollerService {
         });
 
 
-        template.convertAndSend("/topic/prices", stompData);
+        List<Portfolio> portfolioList = portfolioRepository.findAll();
+
+        Map<String, List<HoldingResponse>> portfolioData = new HashMap<>();
+
+        portfolioList.forEach(portfolio -> {
+            UUID id = portfolio.getId();
+
+            boolean validPortfolio = stockTrackerService.isValidPortfolio(id);
+
+            if(validPortfolio){
+                List<Holding> holdingList = holdingRepository.findByPortfolioId(id);
+                List<HoldingResponse> parsedList = holdingList.stream().map(holding -> stockTrackerService.parseToHoldingResponse(holding)).collect(Collectors.toList());
+                portfolioData.put(id.toString(), parsedList);
+            }
+
+        });
+
+        StompPayload payload = new StompPayload(priceData, portfolioData);
+
+        template.convertAndSend("/topic/prices", payload);
     }
 }

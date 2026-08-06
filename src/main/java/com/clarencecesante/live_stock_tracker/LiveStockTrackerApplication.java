@@ -2,7 +2,11 @@ package com.clarencecesante.live_stock_tracker;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.context.annotation.Bean;
 import org.springframework.scheduling.annotation.EnableScheduling;
+import org.springframework.web.servlet.config.annotation.CorsRegistration;
+import org.springframework.web.servlet.config.annotation.CorsRegistry;
+import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 import org.springframework.web.socket.config.annotation.EnableWebSocketMessageBroker;
 
 @SpringBootApplication
@@ -13,5 +17,17 @@ public class LiveStockTrackerApplication {
 		SpringApplication.run(LiveStockTrackerApplication.class, args);
 	}
 
+    @Bean
+    public WebMvcConfigurer corsConfig(){
 
+        // spring mvc will scan for any WebMvcConfigurer methods so this will run on startup
+        return new WebMvcConfigurer() {
+            @Override
+            public void addCorsMappings(CorsRegistry registry){
+                registry.addMapping("/**").allowedOrigins("*");
+            }
+        };
+
+    }
 }
+

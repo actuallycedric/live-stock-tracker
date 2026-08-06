@@ -8,6 +8,15 @@ public class HoldingAddRequest {
 
     private BigDecimal sharesAmount;
 
+    private HoldingAction action;
+
+    public HoldingAction getAction() {
+        return action;
+    }
+
+    public void setAction(HoldingAction action) {
+        this.action = action;
+    }
 
     public BigDecimal getSharesAmount() {
         return sharesAmount;
