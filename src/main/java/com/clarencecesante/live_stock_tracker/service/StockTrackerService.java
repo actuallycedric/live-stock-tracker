@@ -4,19 +4,24 @@ import com.clarencecesante.live_stock_tracker.controller.FinnhubClient;
 import com.clarencecesante.live_stock_tracker.dto.*;
 import com.clarencecesante.live_stock_tracker.exceptions.HoldingNotFoundException;
 import com.clarencecesante.live_stock_tracker.exceptions.IllegalOperationException;
-import com.clarencecesante.live_stock_tracker.exceptions.InvalidParameterException;
 import com.clarencecesante.live_stock_tracker.exceptions.PortfolioNotFoundException;
+import com.clarencecesante.live_stock_tracker.model.Alert;
 import com.clarencecesante.live_stock_tracker.model.Holding;
 import com.clarencecesante.live_stock_tracker.model.Portfolio;
+import com.clarencecesante.live_stock_tracker.model.PriceSnapshot;
+import com.clarencecesante.live_stock_tracker.repository.AlertRepository;
 import com.clarencecesante.live_stock_tracker.repository.HoldingRepository;
 import com.clarencecesante.live_stock_tracker.repository.PortfolioRepository;
+import com.clarencecesante.live_stock_tracker.repository.SnapshotRepository;
 import jakarta.transaction.Transactional;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.http.HttpHeaders;
+
+import org.springframework.data.domain.Limit;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
-import org.yaml.snakeyaml.util.EnumUtils;
+import org.springframework.web.bind.annotation.ResponseStatus;
+
 
 import java.math.BigDecimal;
 import java.util.*;
@@ -27,14 +32,18 @@ public class StockTrackerService {
 
     PortfolioRepository portfolioRepository;
     HoldingRepository holdingRepository;
+    SnapshotRepository snapshotRepository;
+    AlertRepository alertRepository;
     FinnhubClient finnhubClient;
 
 
     @Autowired
-    StockTrackerService(PortfolioRepository portfolioRepository, HoldingRepository holdingRepository, FinnhubClient finnhubClient){
+    StockTrackerService(PortfolioRepository portfolioRepository, HoldingRepository holdingRepository, FinnhubClient finnhubClient, SnapshotRepository snapshotRepository, AlertRepository alertRepository){
         this.portfolioRepository = portfolioRepository;
         this.holdingRepository = holdingRepository;
         this.finnhubClient = finnhubClient;
+        this.snapshotRepository = snapshotRepository;
+        this.alertRepository = alertRepository;
     }
 
     public HoldingResponse parseToHoldingResponse(Holding holdingToParse){
@@ -45,6 +54,28 @@ public class StockTrackerService {
         holdingResponse.setSharesAmount(holdingToParse.getAmountOfShares());
 
         return holdingResponse;
+    }
+
+    public AlertResponse parseToAlertResponse(Alert alertToParse){
+        AlertResponse alertResponse = new AlertResponse();
+        alertResponse.setAlertId(alertToParse.getAlertId());
+        alertResponse.setThreshold(alertToParse.getThreshold());
+        alertResponse.setTriggered(alertToParse.isTriggered());
+        alertResponse.setTicker(alertToParse.getTicker());
+        alertResponse.setAlertType(alertToParse.getAlertType());
+        alertResponse.setChange(alertToParse.getChange());
+
+        return alertResponse;
+    }
+
+    public SnapshotResponse parseToSnapshotResponse(PriceSnapshot snapshotToParse){
+        SnapshotResponse snapshotResponse = new SnapshotResponse();
+
+        snapshotResponse.setPrice(snapshotToParse.getPrice());
+
+        snapshotResponse.setTime(snapshotToParse.getTime());
+
+        return snapshotResponse;
     }
 
     public PortfolioResponse parseToPortfolioResponse(Portfolio portfolioToParse){
@@ -121,21 +152,9 @@ public class StockTrackerService {
         return new ResponseEntity<>(holding, HttpStatus.OK);
     }
 
-    @Transactional
-    public HoldingResponse updateSharesAmount(Holding originalHolding, BigDecimal delta){
-
-        originalHolding.setAmountOfShares(delta);
-
-        holdingRepository.save(originalHolding);
-
-        return parseToHoldingResponse(originalHolding);
-    }
 
     @Transactional
     public ResponseEntity<HoldingResponse> updateHolding(String uuid, HoldingAddRequest req){
-
-        HttpHeaders headers = new HttpHeaders();
-        headers.add("Access-Control-Allow-Origin", "*");
 
 
         Optional<Portfolio> p = portfolioRepository.findById(UUID.fromString(uuid));
@@ -148,69 +167,40 @@ public class StockTrackerService {
 
         boolean holdingExists = match.isPresent();
 
-        String action = req.getAction().toString();
 
-        Set<String> actions = new HashSet<>();
-        actions.add("CREATE");
-        actions.add("UPDATE");
-        actions.add("DELETE");
-
-
-        if(!actions.contains(action)){
-            throw new InvalidParameterException("No action found associated with action: " + req.getAction());
-        }
-
-        if(req.getAction() == HoldingAction.CREATE){
-
-            if(holdingExists){
-                throw new IllegalOperationException("Cannot run operation of type: " + req.getAction().toString() + " on existing holding!");
-            }
-            else{
-                HoldingResponse holdingResponse = new HoldingResponse();
-
-                Holding holding = new Holding();
-
-                holding.setAmountOfShares(req.getSharesAmount());
-                holdingResponse.setSharesAmount(req.getSharesAmount());
-
-                holding.setTicker(req.getTicker());
-                holdingResponse.setTicker(req.getTicker());
-
-                holding.setPortfolio(p.get());
-
-
-                FinnhubResponse price = finnhubClient.getCurrentStockPrice(req.getTicker());
-                BigDecimal parsedPrice = new BigDecimal(price.getC());
-
-                holding.setAcquisitionPrice(parsedPrice);
-                holdingResponse.setAcquisitionPrice(parsedPrice);
-
-                holding = holdingRepository.save(holding);
-
-                holdingResponse.setHoldingId(holding.getHoldingId());
-
-                return new ResponseEntity<>(holdingResponse, headers, HttpStatus.CREATED); // return 201
-            }
-
-        }
-
-        else if(req.getAction() == HoldingAction.UPDATE && holdingExists){
-            Holding originalHolding = match.get();
-
-            BigDecimal delta = req.getSharesAmount();
-
-            return new ResponseEntity<>(updateSharesAmount(originalHolding, delta), headers, HttpStatus.OK);
-        }
-
-        else if(req.getAction() == HoldingAction.DELETE && holdingExists){
-
-            holdingRepository.deleteByTickerAndPortfolioId(req.getTicker(), UUID.fromString(uuid));
-
-            return new ResponseEntity<>(HttpStatus.NO_CONTENT);
-
+        if(holdingExists){
+            throw new IllegalOperationException("Cannot create on existing holding!");
         }
         else{
-            throw new HoldingNotFoundException("Cannot find holding with ticker: " + req.getTicker() + " in portfolio!");
+            HoldingResponse holdingResponse = new HoldingResponse();
+
+            Holding holding = new Holding();
+
+            holding.setAmountOfShares(req.getSharesAmount());
+            holdingResponse.setSharesAmount(req.getSharesAmount());
+
+            holding.setTicker(req.getTicker());
+            holdingResponse.setTicker(req.getTicker());
+
+            holding.setPortfolio(p.get());
+
+
+            FinnhubResponse price = finnhubClient.getStockPrice(req.getTicker());
+
+            if(finnhubClient.holdingExists(req.getTicker()).getCount().equals("0")){
+                throw new HoldingNotFoundException("No holding associated with ticker: " + req.getTicker());
+            }
+
+            BigDecimal parsedPrice = new BigDecimal(price.getC());
+
+            holding.setAcquisitionPrice(parsedPrice);
+            holdingResponse.setAcquisitionPrice(parsedPrice);
+
+            holding = holdingRepository.save(holding);
+
+            holdingResponse.setHoldingId(holding.getHoldingId());
+
+            return new ResponseEntity<>(holdingResponse, HttpStatus.CREATED); // return 201
         }
 
     }
@@ -233,7 +223,127 @@ public class StockTrackerService {
     }
 
 
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void closePortfolio(String uuid){
 
+        UUID parsedId = UUID.fromString(uuid);
+
+        if(isValidPortfolio(parsedId) && holdingRepository.findByPortfolioId(parsedId).isEmpty()){
+            portfolioRepository.deleteById(UUID.fromString(uuid));
+        }
+        else{
+            throw new IllegalOperationException("You can't close an account with existing holdings!");
+        }
+
+    }
+
+    public List<SnapshotResponse> getHistory(String ticker, String qty){
+        List<PriceSnapshot> snapshotHistory = snapshotRepository.findByTickerOrderByTimeDesc(ticker, Limit.of(Integer.parseInt(qty)));
+
+        return snapshotHistory.stream().map(this::parseToSnapshotResponse).collect(Collectors.toList()).reversed();
+    }
+
+    public HoldingResponse updateQuantity(String uuid, HoldingAddRequest req){
+
+        Holding holding = holdingRepository.findByPortfolioIdAndTicker(UUID.fromString(uuid), req.getTicker()).get();
+
+        holding.setAmountOfShares(req.getSharesAmount());
+
+        holdingRepository.save(holding);
+
+        return parseToHoldingResponse(holding);
+
+    }
+
+    @Transactional
+    public HoldingResponse deleteHolding(String uuid, HoldingAddRequest req){
+
+        Optional<Holding> holding = holdingRepository.findByPortfolioIdAndTicker(UUID.fromString(uuid), req.getTicker());
+
+        if(holding.isEmpty()){
+            throw new HoldingNotFoundException("Cannot find holding " + req.getTicker() + " in portfolio with ID: " + uuid);
+        }
+        else{
+            holdingRepository.deleteByTickerAndPortfolioId(req.getTicker(), UUID.fromString(uuid));
+            return parseToHoldingResponse(holding.get());
+        }
+    }
+
+    public BigDecimal calculateThreshold(AlertType alertType, String value, String currentPrice){
+        BigDecimal threshold;
+
+        BigDecimal parsedValue = new BigDecimal(currentPrice);
+
+        BigDecimal changeRate = new BigDecimal("1").add(new BigDecimal(value).divide(new BigDecimal("100")));
+
+        if(alertType == AlertType.CHANGE_ABOVE || alertType == AlertType.CHANGE_BELOW){
+            threshold = parsedValue.multiply(changeRate);
+            return threshold;
+        }
+
+        return new BigDecimal(value);
+    }
+
+    @Transactional
+    public AlertResponse createAlert(String uuid, AlertCreateRequest req){
+       Alert alert = new Alert();
+
+       alert.setPortfolio(portfolioRepository.findById(UUID.fromString(uuid)).get());
+
+       alert.setTicker(req.getTicker());
+
+       String currentPrice = finnhubClient.getStockPrice(req.getTicker()).getC();
+
+       String value = req.getValue();
+
+       if(req.getAlertType() == AlertType.CHANGE_BELOW){
+           value = STR."-\{value}";
+       }
+
+       if(Double.parseDouble(currentPrice) > Double.parseDouble(value) && req.getAlertType() == AlertType.PRICE_ABOVE){
+           throw new IllegalOperationException("Error: target value cannot be less than current price if creating a PRICE_ABOVE alert!");
+       }
+
+       alert.setThreshold(calculateThreshold(req.getAlertType(), value, currentPrice));
+
+       alert.setTriggered(false);
+       alert.setAlertType(req.getAlertType());
+       alert.setChange(req.getValue());
+
+       return parseToAlertResponse(alertRepository.save(alert));
+    }
+
+    public void deleteAlert(String uuid, String alertId){
+
+        Portfolio p = portfolioRepository.findById(UUID.fromString(uuid)).get();
+
+        if(alertRepository.findById(UUID.fromString(alertId)).get().getPortfolio() == p){
+            alertRepository.deleteById(UUID.fromString(alertId));
+        }
+    }
+
+    public List<AlertResponse> getAlertsByPortfolio(String uuid){
+        Optional<Portfolio> portfolio = portfolioRepository.findById(UUID.fromString(uuid));
+
+        List<Alert> alerts = alertRepository.findByPortfolio(portfolio.get());
+
+        return alerts.stream().map(this::parseToAlertResponse).toList();
+    }
+
+    public Map<String, String> getOpeningPricesByPortfolio(String uuid){
+
+        List<Holding> holdingsByPortfolio = holdingRepository.findByPortfolioId(UUID.fromString(uuid));
+
+        Map<String, String> openingPrices = new HashMap<>();
+
+        holdingsByPortfolio.stream().forEach(holding -> {
+            String ticker = holding.getTicker();
+
+            openingPrices.put(ticker, finnhubClient.getStockPrice(ticker).getO()); // gets open prices
+        });
+
+        return openingPrices;
+    }
 }
 
 

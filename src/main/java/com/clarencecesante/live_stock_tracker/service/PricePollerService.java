@@ -1,11 +1,12 @@
 package com.clarencecesante.live_stock_tracker.service;
 
 import com.clarencecesante.live_stock_tracker.controller.FinnhubClient;
-import com.clarencecesante.live_stock_tracker.dto.HoldingResponse;
-import com.clarencecesante.live_stock_tracker.dto.StompPayload;
+import com.clarencecesante.live_stock_tracker.dto.*;
+import com.clarencecesante.live_stock_tracker.model.Alert;
 import com.clarencecesante.live_stock_tracker.model.Holding;
 import com.clarencecesante.live_stock_tracker.model.Portfolio;
 import com.clarencecesante.live_stock_tracker.model.PriceSnapshot;
+import com.clarencecesante.live_stock_tracker.repository.AlertRepository;
 import com.clarencecesante.live_stock_tracker.repository.HoldingRepository;
 import com.clarencecesante.live_stock_tracker.repository.PortfolioRepository;
 import com.clarencecesante.live_stock_tracker.repository.SnapshotRepository;
@@ -19,10 +20,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClientException;
 
 import java.math.BigDecimal;
-import java.time.DayOfWeek;
-import java.time.LocalDateTime;
+import java.time.*;
 import java.util.*;
-import java.util.stream.Collectors;
 
 @Service
 public class PricePollerService {
@@ -30,57 +29,91 @@ public class PricePollerService {
     HoldingRepository holdingRepository;
     PortfolioRepository portfolioRepository;
     SnapshotRepository snapshotRepository;
+    AlertRepository alertRepository;
     FinnhubClient finnhubClient;
     SimpMessagingTemplate template;
     Logger logger = LoggerFactory.getLogger(LoggerFactory.class);
     StockTrackerService stockTrackerService;
 
+
+
     @Autowired
-    public PricePollerService(SimpMessagingTemplate template, SnapshotRepository snapshotRepository, FinnhubClient finnhubClient, PortfolioRepository portfolioRepository, HoldingRepository holdingRepository, StockTrackerService stockTrackerService){
+    public PricePollerService(SimpMessagingTemplate template, SnapshotRepository snapshotRepository, FinnhubClient finnhubClient, PortfolioRepository portfolioRepository, HoldingRepository holdingRepository, StockTrackerService stockTrackerService, AlertRepository alertRepository){
         this.finnhubClient = finnhubClient;
         this.snapshotRepository = snapshotRepository;
         this.holdingRepository = holdingRepository;
         this.portfolioRepository = portfolioRepository;
         this.template = template;
         this.stockTrackerService = stockTrackerService;
+        this.alertRepository = alertRepository;
     }
 
     public List<String> findAllUniqueHoldings(){
-
-        List<String> holdings = holdingRepository.findDistinctByTicker();
-
-        return holdings;
+        return holdingRepository.findDistinctByTicker();
     }
 
     @Transactional
     @Scheduled(fixedRate = 15000)
     void logPrices(){
-        LocalDateTime now = LocalDateTime.now();
-        boolean isWeekend = (now.getDayOfWeek() == DayOfWeek.SATURDAY || now.getDayOfWeek() == DayOfWeek.SUNDAY);
+
+        boolean isWeekend = (LocalDateTime.now().getDayOfWeek() == DayOfWeek.SATURDAY || LocalDateTime.now().getDayOfWeek() == DayOfWeek.SUNDAY);
         List<String> tickers = findAllUniqueHoldings();
 
-        snapshotRepository.deleteByTimeBefore(LocalDateTime.now().minusHours(24));
+        ZonedDateTime marketOpen = ZonedDateTime.of(
+                LocalDate.now(),
+                LocalTime.of(9, 30),
+                ZoneId.of("America/New_York")
+        );
+
+        ZonedDateTime marketClose = ZonedDateTime.of(
+                LocalDate.now(),
+                LocalTime.of(16, 0),
+                ZoneId.of("America/New_York")
+        );
 
         Map<String, String> priceData = new HashMap<>();
 
         tickers.forEach(t -> {
             try{
-                String price = finnhubClient.getCurrentStockPrice(t).getC();
+                ZonedDateTime now = ZonedDateTime.now();
 
-                if(price == null){
-                    BigDecimal latestSnapshotPrice = snapshotRepository.findFirstByTickerOrderByTimeDesc(t).getPrice();
+                if(!isWeekend && !now.isBefore(marketOpen) && !now.isAfter(marketClose)){
+                    String price = finnhubClient.getStockPrice(t).getC();
 
-                    price = latestSnapshotPrice.toString();
+                    if(price != null){
+                        BigDecimal parsedPrice = new BigDecimal(price);
+
+                        PriceSnapshot snapshot = new PriceSnapshot();
+                        snapshot.setPrice(parsedPrice);
+                        snapshot.setTicker(t);
+                        snapshot.setTime(LocalDateTime.now());
+
+                        priceData.put(t, price);
+
+                        snapshotRepository.save(snapshot);
+
+                        List<Alert> associatedAlerts = alertRepository.findByTicker(t);
+
+                        associatedAlerts.forEach(alert -> {
+                            boolean triggered = switch(alert.getAlertType()){
+
+                                case PRICE_ABOVE, CHANGE_ABOVE -> alert.getThreshold().compareTo(parsedPrice) < 0;
+
+                                case PRICE_BELOW, CHANGE_BELOW -> alert.getThreshold().compareTo(parsedPrice) > 0;
+                            };
+
+                            alert.setTriggered(triggered);
+
+                            alertRepository.save(alert);
+                        });
+                    }
+
+                    snapshotRepository.deleteByTimeBefore(LocalDateTime.now().minusHours(24));
+
+
                 }
 
-                PriceSnapshot snapshot = new PriceSnapshot();
-                snapshot.setPrice(new BigDecimal(price));
-                snapshot.setTicker(t);
-                snapshot.setTime(LocalDateTime.now());
 
-                priceData.put(t, price);
-
-                snapshotRepository.save(snapshot);
             }
             catch(RestClientException e){
                 logger.warn("Something occurred when fetching the price for ticker " + t, e);
@@ -91,22 +124,55 @@ public class PricePollerService {
         List<Portfolio> portfolioList = portfolioRepository.findAll();
 
         Map<String, List<HoldingResponse>> portfolioData = new HashMap<>();
+        Map<String, String> userData = new HashMap<>();
+        Map<String, List<AlertResponse>> alertData = new HashMap<>();
 
         portfolioList.forEach(portfolio -> {
             UUID id = portfolio.getId();
 
-            boolean validPortfolio = stockTrackerService.isValidPortfolio(id);
+            List<Holding> holdingList = holdingRepository.findByPortfolioId(id);
+            List<HoldingResponse> parsedList = holdingList.stream().map(holding -> stockTrackerService.parseToHoldingResponse(holding)).toList();
+            portfolioData.put(id.toString(), parsedList);
+            userData.put(id.toString(), portfolioRepository.findById(id).get().getName());
 
-            if(validPortfolio){
-                List<Holding> holdingList = holdingRepository.findByPortfolioId(id);
-                List<HoldingResponse> parsedList = holdingList.stream().map(holding -> stockTrackerService.parseToHoldingResponse(holding)).collect(Collectors.toList());
-                portfolioData.put(id.toString(), parsedList);
-            }
-
+            List<Alert> alertList = alertRepository.findByPortfolio(portfolio);
+            List<AlertResponse> parsedAlertList = alertList.stream().map(alert -> stockTrackerService.parseToAlertResponse(alert)).toList();
+            alertData.put(id.toString(), parsedAlertList);
         });
 
-        StompPayload payload = new StompPayload(priceData, portfolioData);
+
+        StompPayload payload = new StompPayload(priceData, portfolioData, userData, alertData);
 
         template.convertAndSend("/topic/prices", payload);
     }
+
+
+
+    @Scheduled(cron = "0 0 13,16 * * *")
+    void sendClosingData(){
+
+        Map<String, String> closingPriceData = new HashMap<>();
+
+        Set<LocalDate> earlyCloseDays = finnhubClient.getEarlyCloseDays();
+
+        LocalDate today = LocalDate.now();
+
+        boolean earlyClose = (earlyCloseDays.contains(today) && LocalTime.now().getHour() == 13);
+
+        boolean regularClose = (!earlyCloseDays.contains(today) && LocalTime.now().getHour() == 16);
+
+        List<String> tickers = findAllUniqueHoldings();
+
+
+        if(earlyClose || regularClose){
+            tickers.forEach(ticker -> {
+                closingPriceData.put(ticker, finnhubClient.getStockPrice(ticker).getC());
+            });
+
+            template.convertAndSend("/topic/close", new ClosingPricesPayload(closingPriceData));
+        }
+
+
+    }
+
 }

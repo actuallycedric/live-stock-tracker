@@ -1,5 +1,6 @@
 package com.clarencecesante.live_stock_tracker;
 
+import jakarta.transaction.Transactional;
 import org.aspectj.lang.annotation.After;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Assertions;
@@ -38,6 +39,7 @@ class LiveStockTrackerApplicationTests {
     }
 
     @Test
+    @Transactional
     void assertEquals(){
         String testStr = "test";
 
